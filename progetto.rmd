@@ -1,0 +1,401 @@
+---
+  title: "DNA/RNA project module II - Analysis or DNA methylation data"
+author: "Valentina Benatti, Vera Bianco, Antonio Pilato, Vittorio Galletta, Leonardo Del Mastio, Giacomo Tassinari"
+date: "2026-06-19"
+output: html_document
+---
+  
+  1.	Load raw data with minfi and create an object called RGset storing the RGChannelSet object:
+  
+```{r}
+rm(list=ls())
+
+
+if (!requireNamespace("BiocManager", quietly = TRUE))
+  install.packages("BiocManager")
+
+BiocManager::install(c("minfi", "IlluminaHumanMethylation450kmanifest", "IlluminaHumanMethylation450kanno.ilmn12.hg19"), update = FALSE, ask = FALSE)
+
+install.packages(c("ggrepel", "qqman", "gplots"))
+
+library(minfi)
+library(IlluminaHumanMethylation450kmanifest)
+library(IlluminaHumanMethylation450kanno.ilmn12.hg19)
+
+load("Illumina450Manifest_clean.RData")
+
+
+
+target <- targets <- read.metharray.sheet(baseDir)
+
+RGset <- read.metharray.exp(targets = targets)
+
+RGset
+```
+
+2.	Create the dataframes Red and Green to store the red and green fluorescences respectively:
+  
+```{r}
+Red <- data.frame(getRed(RGset))
+dim(Red)
+head(Red)
+
+Green <- data.frame(getGreen(RGset))
+dim(Green)
+head(Green)
+
+```
+
+3. Create a table of raw Red and Green fluorescence intensities across all samples for probe 67790505
+
+```{r}
+Red['67790505',]
+Green['67790505',]
+
+Type <- Illumina450Manifest_clean[
+  Illumina450Manifest_clean$AddressA_ID == 67790505 | Illumina450Manifest_clean$AddressB_ID == 67790505, 
+  'Infinium_Design_Type'
+]
+Type
+
+Color <- Illumina450Manifest_clean[
+  Illumina450Manifest_clean$AddressA_ID == 67790505 | Illumina450Manifest_clean$AddressB_ID == 67790505,
+  'Color_Channel'
+]
+Color
+
+data <- data.frame(
+  Red = as.numeric(Red['67790505', ]),
+  Green = as.numeric(Green['67790505', ]),
+  Type = Type,
+  Color = Color
+)
+
+row.names(data) <- colnames(Red)
+
+data
+```
+
+4. Create the object MSet.raw:
+  
+```{r}
+MSet.raw <- preprocessRaw(RGset)
+```
+
+5. Perform the following quality checks and provide a brief comment to each step:
+  
+```{r}
+qc <- getQC(MSet.raw)
+plotQC(qc)
+
+controlStripPlot(RGset, control="NEGATIVE")
+
+detP <- detectionP(RGset)
+failed <- detP>0.05
+summary(detP)
+head(failed)
+
+output <- apply(failed, 2, table)
+output
+```
+
+6.	Calculate raw beta and M values and plot the densities of mean methylation values, dividing the samples in CTRL and DIS 
+
+```{r}
+beta <- getBeta(MSet.raw)
+M <- getM(MSet.raw)
+beta_df <- data.frame(beta)
+
+beta_df_control <- beta_df[, targets$Group=='CTRL']
+print("Control group dimension: ")
+dim(beta_df_control)
+
+beta_df_disease <- beta_df[, targets$Group=='DIS']
+print("Diseased group dimension: ")
+dim(beta_df_disease)
+
+mean_of_beta_c <- apply(beta_df_control, 1, mean, na.rm=TRUE)
+mean_of_beta_d <- apply(beta_df_disease, 1, mean, na.rm=TRUE)
+
+
+density_control <- density(mean_of_beta_c, na.rm = TRUE)
+density_disease <- density(mean_of_beta_d, na.rm = TRUE)
+
+plot(density_control, col='blue', main = "Raw Beta Density by Group)", xlab = "Beta values")
+lines(density_disease, col='red')
+legend("topright", legend = c("CTRL", "DIS"), col = c("blue", "red"), lty = 1)
+```
+
+
+7. Normalize the data using the function assigned to each group and compare raw data and normalized data. Produce a plot with 6 panels in which, for both raw and normalized data, you show the density plots of beta mean values according to the chemistry of the probes, the density plot of beta standard deviation values according to the chemistry of the probes and the boxplot of beta values. Provide a short comment about the changes you observe. 
+
+```{r, fig.width=12, fig.height=8}
+# --- 1. PROBE ANNOTATION ---
+# Subset the manifest into Type I (dfI) and Type II (dfII) probes based on their chemistry
+dfI <- Illumina450Manifest_clean[Illumina450Manifest_clean$Infinium_Design_Type == "I", ]
+dfI <- droplevels(dfI)
+dfII <- Illumina450Manifest_clean[Illumina450Manifest_clean$Infinium_Design_Type == "II", ]
+dfII <- droplevels(dfII)
+
+# --- 2. DATA NORMALIZATION --- 
+# Apply Quantile Normalization to correct technical biases and standardize distributions
+# Note: preprocessQuantile maps to genome automatically and returns a GenomicRatioSet
+preprocessQuantile_results <- preprocessQuantile(RGset)
+
+beta_I <- beta[rownames(beta) %in% dfI$IlmnID, ]
+beta_II <- beta[rownames(beta) %in% dfII$IlmnID, ]
+
+mean_of_beta_I <- apply(beta_I, 1, mean, na.rm = TRUE)
+mean_of_beta_II <- apply(beta_II, 1, mean, na.rm = TRUE)
+d_mean_of_beta_I <- density(mean_of_beta_I, na.rm = TRUE)
+d_mean_of_beta_II <- density(mean_of_beta_II, na.rm = TRUE)
+
+sd_of_beta_I <- apply(beta_I, 1, sd, na.rm = TRUE)
+sd_of_beta_II <- apply(beta_II, 1, sd, na.rm = TRUE)
+d_sd_of_beta_I <- density(sd_of_beta_I, na.rm = TRUE)
+d_sd_of_beta_II <- density(sd_of_beta_II, na.rm = TRUE)
+
+preprocessQuantile_results <- preprocessQuantile(RGset)
+
+beta_preprocessQuantile <- getBeta(preprocessQuantile_results)
+
+beta_preprocessQuantile_I <- beta_preprocessQuantile[rownames(beta_preprocessQuantile) %in% dfI$IlmnID, ]
+beta_preprocessQuantile_II <- beta_preprocessQuantile[rownames(beta_preprocessQuantile) %in% dfII$IlmnID, ]
+
+mean_of_beta_preprocessQuantile_I <- apply(beta_preprocessQuantile_I, 1, mean, na.rm = TRUE)
+mean_of_beta_preprocessQuantile_II <- apply(beta_preprocessQuantile_II, 1, mean, na.rm = TRUE)
+d_mean_of_beta_preprocessQuantile_I <- density(mean_of_beta_preprocessQuantile_I, na.rm = TRUE)
+d_mean_of_beta_preprocessQuantile_II <- density(mean_of_beta_preprocessQuantile_II, na.rm = TRUE)
+
+sd_of_beta_preprocessQuantile_I <- apply(beta_preprocessQuantile_I, 1, sd, na.rm = TRUE)
+sd_of_beta_preprocessQuantile_II <- apply(beta_preprocessQuantile_II, 1, sd, na.rm = TRUE)
+d_sd_of_beta_preprocessQuantile_I <- density(sd_of_beta_preprocessQuantile_I, na.rm = TRUE)
+d_sd_of_beta_preprocessQuantile_II <- density(sd_of_beta_preprocessQuantile_II, na.rm = TRUE)
+
+targets$Group <- as.factor(targets$Group)
+
+palette(c("red", "blue"))
+
+par(mfrow = c(2, 3))
+
+plot(d_mean_of_beta_I, col = "darkgreen", main = "Raw Beta Mean", xlim = c(0, 1), ylim = c(0, 5))
+lines(d_mean_of_beta_II, col = "orange")
+legend("top", legend = c("Type I", "Type II"), col = c("darkgreen", "orange"), lty = 1, cex = 0.8)
+
+plot(d_sd_of_beta_I, col = "darkgreen", main = "Raw Beta SD", xlim = c(0, 0.6), ylim = c(0, 60))
+lines(d_sd_of_beta_II, col = "orange")
+legend("topright", legend = c("Type I", "Type II"), col = c("darkgreen", "orange"), lty = 1, cex = 0.8)
+
+# Panel 3: Boxplot of raw beta values (colored by CTRL and DIS groups)
+boxplot(beta, col = targets$Group, main = "Boxplot of raw Beta values", las = 2, cex.axis = 0.4)
+legend("bottomleft", legend = levels(targets$Group), fill = palette(), cex = 0.8)
+
+# Panel 4: Density of normalized mean beta values
+plot(d_mean_of_beta_preprocessQuantile_I, col = "darkgreen", main = "Quantile Beta Mean", xlim = c(0, 1), ylim = c(0, 5))
+lines(d_mean_of_beta_preprocessQuantile_II, col = "orange")
+legend("top", legend = c("Type I", "Type II"), col = c("darkgreen", "orange"), lty = 1, cex = 0.8)
+
+
+# Panel 5: Density of normalized standard deviation beta values
+plot(d_sd_of_beta_preprocessQuantile_I, col = "darkgreen", main = "Quantile Beta SD", xlim = c(0, 0.6), ylim = c(0, 60))
+lines(d_sd_of_beta_preprocessQuantile_II, col = "orange")
+legend("topright", legend = c("Type I", "Type II"), col = c("darkgreen", "orange"), lty = 1, cex = 0.8)
+
+# Panel 6: Boxplot of normalized beta values (colored by CTLR and DIS groups)
+boxplot(beta_preprocessQuantile, col = targets$Group, main = "Boxplot of normalized Beta values", 
+las = 2, cex.axis = 0.8)
+legend("bottomleft", legend = levels(targets$Group), fill = palette(), cex = 0.8)
+
+# Reset par setting default (1 row, 1 column) to avoid affecting subsequent plots in the markdown 
+par(mfrow = c(1, 1))
+```
+
+
+# 8. Perform a PCA on the matrix of normalized beta values generated in step 7 using the function prcomp().
+```{r}
+pca_results <- prcomp(t(beta_preprocessQuantile), scale = TRUE)
+
+# We install the library for PCA and we use the fviz_eig function to create the scree plot
+install.packages("factoextra")
+library(factoextra)
+fviz_eig(pca_results, addlabels = TRUE, xlab = 'Principal Component', ylab ='% of variance', barfill = "#0063A6", barcolor = "black")
+
+# PCA plot per Group
+```{r}
+targets$Group <- as.factor(targets$Group)
+palette(c("#E50", "#008"))
+plot(pca_results$x[, 1], pca_results$x[, 2], cex = 1, pch = 19, col = targets$Group, xlab = "PC1", ylab = "PC2", xlim = c(-700, 700), ylim = c(-700, 700), main = 'PCA (Groups)')
+text(pca_results$x[, 1], pca_results$x[, 2], labels = rownames(pca_results$x), cex = 0.4, pos = 3)
+legend("bottomright", legend = levels(targets$Group), col = c(1, 2), pch = 19, cex = 1.0)
+
+# PCA plot per Sex
+targets$Sex <- as.factor(targets$Sex)
+palette(c("#C36", "#005556"))
+plot(pca_results$x[, 1], pca_results$x[, 2], cex = 1, pch = 19, col = targets$Sex, xlab = "PC1", ylab = "PC2", xlim = c(-700, 700), ylim = c(-700, 700), main = 'PCA (Sex)')
+text(pca_results$x[, 1], pca_results$x[, 2], labels = rownames(pca_results$x), cex = 0.4, pos = 3)
+legend("bottomright", legend = levels(targets$Sex), col = c(1:nlevels(targets$Sex)), pch = 19, cex = 1.0)
+
+# PCA plot colored by batch
+targets$Slide <- as.factor(targets$Slide)
+palette(rainbow(length(levels(targets$Slide)))) 
+plot(pca_results$x[, 1], pca_results$x[, 2], 
+     cex = 1, pch = 19, col = as.numeric(targets$Slide),
+     xlab = "PC1", ylab = "PC2", 
+     xlim = c(-700, 700), ylim = c(-700, 700),
+     main = "PCA (Batch)")
+text(pca_results$x[, 1], pca_results$x[, 2], 
+     labels = rownames(pca_results$x), cex = 0.4, pos = 3)
+legend("bottomright", 
+       legend = levels(targets$Slide), 
+       col = 1:length(levels(targets$Slide)), 
+       pch = 19, cex = 1.0)
+```
+
+
+
+
+```{r}
+library(minfi)
+
+# Use the normalized beta value matrix generated in Step 7.
+# This object was obtained after preprocessQuantile normalization.
+beta_preprocessQuantile_step9 <- beta_preprocessQuantile
+
+# Check the dimensions of the normalized beta matrix.
+# Rows correspond to probes/CpG sites, columns correspond to samples.
+dim(beta_preprocessQuantile_step9)
+
+# Check that the targets dataframe contains the Group column.
+# This column is needed to distinguish CTRL and DIS samples.
+colnames(targets)
+
+# Convert the Group column into a factor.
+# This is required because dmpFinder needs a phenotype variable
+# indicating the biological groups to compare.
+targets$Group <- as.factor(targets$Group)
+
+# Check how many samples are present in each group.
+# The expected groups are CTRL and DIS.
+table(targets$Group)
+
+# Check that the number of samples in the beta matrix
+# corresponds to the number of rows in the targets dataframe.
+# This is important because each column of beta_preprocessQuantile
+# must correspond to one row of targets.
+stopifnot(ncol(beta_preprocessQuantile_step9) == nrow(targets))
+
+# Create the phenotype variable for dmpFinder.
+# This variable contains the group assignment for each sample.
+group_step9 <- targets$Group
+
+# Check again that the phenotype vector has the same length
+# as the number of samples in the beta matrix.
+stopifnot(length(group_step9) == ncol(beta_preprocessQuantile_step9))
+
+# Remove probes containing missing values.
+# This avoids errors during the statistical test.
+beta_preprocessQuantile_step9_clean <- beta_preprocessQuantile_step9[
+  complete.cases(beta_preprocessQuantile_step9),
+]
+
+# Check the dimensions of the cleaned beta matrix.
+# The number of columns should remain equal to the number of samples.
+dim(beta_preprocessQuantile_step9_clean)
+
+# Run dmpFinder to identify differentially methylated probes
+# between CTRL and DIS samples.
+# The phenotype is categorical because Group contains two classes:
+# CTRL and DIS.
+dmp_preprocessQuantile <- dmpFinder(
+  beta_preprocessQuantile_step9_clean,
+  pheno = group_step9,
+  type = "categorical"
+)
+
+# Order the results by raw p-value.
+# The probes with the smallest p-values are the most statistically different
+# between CTRL and DIS before multiple testing correction.
+dmp_preprocessQuantile <- dmp_preprocessQuantile[
+  order(dmp_preprocessQuantile$pval),
+]
+
+# Add the probe/CpG identifier as a separate column.
+# The CpG IDs are originally stored as row names.
+dmp_preprocessQuantile$CpG <- rownames(dmp_preprocessQuantile)
+
+# Calculate the mean normalized beta value for CTRL samples.
+mean_beta_CTRL_step9 <- rowMeans(
+  beta_preprocessQuantile_step9_clean[, group_step9 == "CTRL", drop = FALSE],
+  na.rm = TRUE
+)
+
+# Calculate the mean normalized beta value for DIS samples.
+mean_beta_DIS_step9 <- rowMeans(
+  beta_preprocessQuantile_step9_clean[, group_step9 == "DIS", drop = FALSE],
+  na.rm = TRUE
+)
+
+# Add the mean beta value in CTRL samples to the results table.
+dmp_preprocessQuantile$mean_beta_CTRL <- mean_beta_CTRL_step9[
+  dmp_preprocessQuantile$CpG
+]
+
+# Add the mean beta value in DIS samples to the results table.
+dmp_preprocessQuantile$mean_beta_DIS <- mean_beta_DIS_step9[
+  dmp_preprocessQuantile$CpG
+]
+
+# Calculate delta beta as the difference between DIS and CTRL.
+# Positive deltaBeta values indicate higher methylation in DIS samples.
+# Negative deltaBeta values indicate lower methylation in DIS samples.
+dmp_preprocessQuantile$deltaBeta <- 
+  dmp_preprocessQuantile$mean_beta_DIS -
+  dmp_preprocessQuantile$mean_beta_CTRL
+
+# Reorder the columns to make the output table easier to read.
+dmp_preprocessQuantile <- dmp_preprocessQuantile[
+  ,
+  c(
+    "CpG",
+    "mean_beta_CTRL",
+    "mean_beta_DIS",
+    "deltaBeta",
+    setdiff(
+      colnames(dmp_preprocessQuantile),
+      c("CpG", "mean_beta_CTRL", "mean_beta_DIS", "deltaBeta")
+    )
+  )
+]
+
+# Show the first 10 differentially methylated probes,
+# ranked by raw p-value.
+head(dmp_preprocessQuantile, 10)
+
+# Save a shorter table with the top 20 probes.
+# This can be included in the report.
+top20_dmp_preprocessQuantile <- head(dmp_preprocessQuantile, 20)
+
+# Print the top 20 DMPs.
+top20_dmp_preprocessQuantile
+```
+
+
+```{r}
+# Calculate Bonferroni and Benjamini-Hochberg (BH) adjusted p-values
+dmp_preprocessQuantile$pval_Bonferroni <- p.adjust(dmp_preprocessQuantile$pval, method = "bonferroni")
+dmp_preprocessQuantile$pval_BH <- p.adjust(dmp_preprocessQuantile$pval, method = "BH")
+
+# Set the significance threshold
+threshold <- 0.05
+
+# Count the number of significant probes for each method
+sig_nominal <- sum(dmp_preprocessQuantile$pval < threshold)
+sig_bonferroni <- sum(dmp_preprocessQuantile$pval_Bonferroni < threshold)
+sig_BH <- sum(dmp_preprocessQuantile$pval_BH < threshold)
+
+# Print the results to answer the assignment questions
+cat("Significant probes (Nominal p-value < 0.05):", sig_nominal, "\n")
+cat("Significant probes (Bonferroni < 0.05):", sig_bonferroni, "\n")
+cat("Significant probes (BH/FDR < 0.05):", sig_BH, "\n")
+# 10.
+```
